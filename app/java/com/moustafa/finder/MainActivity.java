@@ -2,6 +2,12 @@ package com.moustafa.finder;
 
 import android.Manifest;
 import android.app.Activity;
+import android.widget.ImageView;
+import android.widget.GridView;
+import android.os.ParcelUuid;
+import android.graphics.drawable.GradientDrawable;
+import android.content.DialogInterface;
+import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
@@ -14,6 +20,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.location.LocationManager;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
@@ -23,6 +30,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -37,7 +45,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -50,11 +58,16 @@ public class MainActivity extends Activity {
         String address;
         String name;
         String maker = "";
+        DeviceType type = DeviceType.UNKNOWN;
+        boolean paired;
+        String services = "";
+        int appearance = -1;
+        int deviceClass;
         double rssi;
         long seen;
     }
 
-    private final Map<String, Device> devices = new HashMap<>();
+    private final Map<String, Device> devices = new LinkedHashMap<>();
     private final List<Device> shown = new ArrayList<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -69,7 +82,11 @@ public class MainActivity extends Activity {
     private LinearLayout listScreen;
     private LinearLayout findScreen;
     private TextView status;
-    private TextView bigNumber;
+    private RadarView radar;
+    private ImageView findIcon;
+    private Device selected;
+    private AlertDialog card;
+    private TextView cardText;
     private TextView heatLabel;
     private TextView detail;
     private BaseAdapter adapter;
@@ -98,6 +115,27 @@ public class MainActivity extends Activity {
                 }
             }
             if (name != null && !name.trim().isEmpty()) d.name = name.trim();
+            if (record != null) {
+                int appearance = appearance(record.getBytes());
+                if (appearance >= 0) d.appearance = appearance;
+                if (record.getServiceUuids() != null) {
+                    StringBuilder list = new StringBuilder();
+                    for (ParcelUuid uuid : record.getServiceUuids()) {
+                        list.append(uuid.toString()).append(' ');
+                    }
+                    d.services = list.toString();
+                }
+            }
+            try {
+                if (bt.getBluetoothClass() != null) {
+                    d.deviceClass = bt.getBluetoothClass().getDeviceClass();
+                }
+                d.paired = bt.getBondState() == BluetoothDevice.BOND_BONDED;
+            } catch (SecurityException ignored) {
+                // optional details, need the connect permission
+            }
+            DeviceType guess = DeviceType.guess(d.name, d.appearance, d.deviceClass, d.services);
+            if (guess != DeviceType.UNKNOWN) d.type = guess;
             if (record != null && record.getManufacturerSpecificData() != null
                     && record.getManufacturerSpecificData().size() > 0) {
                 d.maker = maker(record.getManufacturerSpecificData().keyAt(0));
@@ -111,6 +149,21 @@ public class MainActivity extends Activity {
             status.setText("البحث فشل (كود " + errorCode + "). اقفل البلوتوث وافتحه تاني.");
         }
     };
+
+    /** Reads the "appearance" field (type 0x19) from the raw advertisement, or -1. */
+    private static int appearance(byte[] data) {
+        if (data == null) return -1;
+        int i = 0;
+        while (i < data.length) {
+            int length = data[i] & 0xFF;
+            if (length == 0 || i + length >= data.length) break;
+            if ((data[i + 1] & 0xFF) == 0x19 && length >= 3) {
+                return (data[i + 2] & 0xFF) | ((data[i + 3] & 0xFF) << 8);
+            }
+            i += length + 1;
+        }
+        return -1;
+    }
 
     /** Bluetooth SIG company identifiers for the most common makers. */
     private static String maker(int id) {
@@ -172,13 +225,15 @@ public class MainActivity extends Activity {
 
     private LinearLayout buildListScreen() {
         LinearLayout screen = column();
-        int pad = dp(16);
+        int pad = dp(14);
         screen.setPadding(pad, pad, pad, pad);
 
-        screen.addView(text("رادار البلوتوث", 26));
-        status = text("", 15);
-        status.setTextColor(0xFFB9C2D0);
-        status.setPadding(0, dp(8), 0, dp(8));
+        TextView header = text("رادار البلوتوث", 26);
+        header.setTypeface(Typeface.DEFAULT_BOLD);
+        screen.addView(header);
+        status = text("", 14);
+        status.setTextColor(0xFF9AA6BA);
+        status.setPadding(0, dp(6), 0, dp(12));
         status.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -194,7 +249,10 @@ public class MainActivity extends Activity {
         });
         screen.addView(status);
 
-        ListView list = new ListView(this);
+        GridView grid = new GridView(this);
+        grid.setNumColumns(3);
+        grid.setHorizontalSpacing(dp(8));
+        grid.setVerticalSpacing(dp(8));
         adapter = new BaseAdapter() {
             @Override public int getCount() { return shown.size(); }
             @Override public Object getItem(int i) { return shown.get(i); }
@@ -202,26 +260,25 @@ public class MainActivity extends Activity {
 
             @Override
             public View getView(int i, View reuse, ViewGroup parent) {
-                TextView row = reuse instanceof TextView ? (TextView) reuse : text("", 16);
+                LinearLayout cell = reuse == null ? newCell() : (LinearLayout) reuse;
                 Device d = shown.get(i);
                 int percent = Signal.percent(d.rssi);
-                row.setText(title(d) + "\n" + percent + "%   " + d.address);
-                row.setTextColor(Color.WHITE);
-                row.setBackgroundColor(Signal.color(percent));
-                row.setPadding(dp(14), dp(12), dp(14), dp(12));
-                return row;
+                ((TextView) cell.getChildAt(0)).setText(title(d));
+                ImageView icon = (ImageView) cell.getChildAt(1);
+                icon.setImageResource(iconOf(d.type));
+                icon.setBackground(circle(Signal.color(percent)));
+                ((TextView) cell.getChildAt(2)).setText(percent + "%");
+                return cell;
             }
         };
-        list.setAdapter(adapter);
-        list.setDivider(null);
-        list.setDividerHeight(dp(6));
-        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+        grid.setAdapter(adapter);
+        grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                openFinder(shown.get(position));
+                showCard(shown.get(position));
             }
         });
-        screen.addView(list, new LinearLayout.LayoutParams(
+        screen.addView(grid, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         screen.addView(button("تحديث التطبيق (نسختك " + Updater.installedVersion(this) + ")",
@@ -234,18 +291,101 @@ public class MainActivity extends Activity {
         return screen;
     }
 
+    /** One device in the grid: name, round icon, closeness. */
+    private LinearLayout newCell() {
+        LinearLayout cell = column();
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(dp(6), dp(10), dp(6), dp(10));
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0xFF1B2436);
+        background.setCornerRadius(dp(16));
+        cell.setBackground(background);
+
+        TextView name = text("", 13);
+        name.setLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        cell.addView(name);
+        ImageView icon = new ImageView(this);
+        int inner = dp(14);
+        icon.setPadding(inner, inner, inner, inner);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(68), dp(68));
+        size.setMargins(0, dp(6), 0, dp(6));
+        cell.addView(icon, size);
+        TextView percent = text("", 14);
+        percent.setTextColor(0xFF9AA6BA);
+        cell.addView(percent);
+        return cell;
+    }
+
+    private static GradientDrawable circle(int color) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setShape(GradientDrawable.OVAL);
+        shape.setColor(color);
+        return shape;
+    }
+
+    private static int iconOf(DeviceType type) {
+        switch (type) {
+            case WATCH: return R.drawable.type_watch;
+            case PHONE: return R.drawable.type_phone;
+            case COMPUTER: return R.drawable.type_computer;
+            case AUDIO: return R.drawable.type_audio;
+            case TV: return R.drawable.type_tv;
+            case INPUT: return R.drawable.type_input;
+            default: return R.drawable.type_unknown;
+        }
+    }
+
+    /** Details of one device, kept up to date while open. */
+    private void showCard(Device d) {
+        selected = d;
+        cardText = text("", 16);
+        cardText.setGravity(Gravity.START);
+        cardText.setPadding(dp(24), dp(8), dp(24), 0);
+        updateCard();
+        card = new AlertDialog.Builder(this)
+                .setIcon(iconOf(d.type))
+                .setTitle(title(d))
+                .setView(cardText)
+                .setPositiveButton("افتح الرادار", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        openFinder(selected);
+                    }
+                })
+                .setNegativeButton("إغلاق", null)
+                .show();
+    }
+
+    private void updateCard() {
+        if (selected == null || cardText == null) return;
+        int percent = Signal.percent(selected.rssi);
+        boolean lost = SystemClock.elapsedRealtime() - selected.seen > LOST_AFTER_MS;
+        cardText.setText("النوع: " + selected.type.label
+                + "\nالشركة: " + (selected.maker.isEmpty() ? "غير معروفة" : selected.maker)
+                + "\nالعنوان: " + selected.address
+                + "\nمقترن بالموبايل: " + (selected.paired ? "أيوه" : "لأ")
+                + "\nالقرب: " + (lost ? "الإشارة راحت"
+                        : percent + " من 100 (" + Signal.label(percent) + ")")
+                + "\nقوة الإشارة: " + Math.round(selected.rssi) + " dBm");
+    }
+
     private LinearLayout buildFindScreen() {
         LinearLayout screen = column();
         int pad = dp(16);
         screen.setPadding(pad, pad, pad, pad);
         screen.setGravity(Gravity.CENTER_HORIZONTAL);
 
-        detail = text("", 18);
+        detail = text("", 20);
         screen.addView(detail);
-        bigNumber = text("", 110);
-        screen.addView(bigNumber, new LinearLayout.LayoutParams(
+        findIcon = new ImageView(this);
+        screen.addView(findIcon, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        radar = new RadarView(this);
+        screen.addView(radar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        heatLabel = text("", 34);
+        heatLabel = text("", 32);
+        heatLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        heatLabel.setPadding(0, 0, 0, dp(12));
         screen.addView(heatLabel);
 
         final Button sound = button("الصوت: شغال", null);
@@ -257,7 +397,7 @@ public class MainActivity extends Activity {
             }
         });
         screen.addView(sound);
-        screen.addView(button("رجوع للقائمة", new View.OnClickListener() {
+        screen.addView(button("رجوع للأجهزة", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 closeFinder();
@@ -268,6 +408,8 @@ public class MainActivity extends Activity {
 
     private void openFinder(Device d) {
         target = d;
+        findIcon.setImageResource(iconOf(d.type));
+        refreshFinder();
         listScreen.setVisibility(View.GONE);
         findScreen.setVisibility(View.VISIBLE);
         handler.removeCallbacks(listTick);
@@ -279,7 +421,6 @@ public class MainActivity extends Activity {
         target = null;
         handler.removeCallbacks(findTick);
         handler.removeCallbacks(beep);
-        findScreen.setBackgroundColor(BACKGROUND);
         findScreen.setVisibility(View.GONE);
         listScreen.setVisibility(View.VISIBLE);
         handler.post(listTick);
@@ -293,18 +434,14 @@ public class MainActivity extends Activity {
 
     private void refreshFinder() {
         if (target == null) return;
-        if (SystemClock.elapsedRealtime() - target.seen > LOST_AFTER_MS) {
-            findScreen.setBackgroundColor(0xFF4B5563);
-            bigNumber.setText("؟");
-            heatLabel.setText("الإشارة راحت");
-            detail.setText(title(target));
-            return;
-        }
+        boolean lost = SystemClock.elapsedRealtime() - target.seen > LOST_AFTER_MS;
         int percent = Signal.percent(target.rssi);
-        findScreen.setBackgroundColor(Signal.color(percent));
-        bigNumber.setText(String.valueOf(percent));
-        heatLabel.setText(Signal.label(percent));
-        detail.setText(title(target) + "\n" + Math.round(target.rssi) + " dBm");
+        radar.show(percent, lost);
+        radar.invalidate();
+        heatLabel.setText(lost ? "الإشارة راحت" : Signal.label(percent));
+        heatLabel.setTextColor(lost ? 0xFF9AA6BA : Signal.color(percent));
+        detail.setText(lost ? title(target)
+                : title(target) + "\n" + Math.round(target.rssi) + " dBm");
     }
 
     private void refreshList() {
@@ -313,16 +450,17 @@ public class MainActivity extends Activity {
         for (Device d : devices.values()) {
             if (now - d.seen < FORGET_AFTER_MS) shown.add(d);
         }
+        // stable order (first seen), named devices first, so icons do not jump while tapping
         Collections.sort(shown, new Comparator<Device>() {
             @Override
             public int compare(Device a, Device b) {
-                if ((a.name == null) != (b.name == null)) return a.name == null ? 1 : -1;
-                return Double.compare(b.rssi, a.rssi);
+                return Boolean.compare(a.name == null, b.name == null);
             }
         });
         adapter.notifyDataSetChanged();
+        updateCard();
         if (scanner != null) {
-            status.setText("بدوّر… لقيت " + shown.size() + " جهاز. دوس على اللي عايز تلاقيه.");
+            status.setText("بدوّر… لقيت " + shown.size() + " جهاز. دوس على أي جهاز.");
         }
     }
 
@@ -439,7 +577,7 @@ public class MainActivity extends Activity {
 
     private static String title(Device d) {
         if (d.name != null) return d.name;
-        return d.maker.isEmpty() ? "جهاز من غير اسم" : "جهاز " + d.maker + " من غير اسم";
+        return d.maker.isEmpty() ? d.type.label : d.type.label + " " + d.maker;
     }
 
     private LinearLayout column() {

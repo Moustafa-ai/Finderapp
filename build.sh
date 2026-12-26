@@ -15,9 +15,11 @@ export KEYSTORE_PASS
 ANDROID_JAR=${ANDROID_JAR:-/usr/lib/android-sdk/platforms/android-23/android.jar}
 DX=$(command -v dalvik-exchange || command -v dx)
 
-rm -rf build && mkdir -p build/classes
+rm -rf build && mkdir -p build/classes build/gen
+# R.java (resource ids) first, then compile the code against it
+aapt package -f -m -M app/AndroidManifest.xml -S app/res -I "$ANDROID_JAR" -J build/gen
 javac --release 8 -encoding UTF-8 -Xlint:-options -cp "$ANDROID_JAR" \
-    -d build/classes app/java/com/moustafa/finder/*.java
+    -d build/classes app/java/com/moustafa/finder/*.java build/gen/com/moustafa/finder/R.java
 "$DX" --dex --output=build/classes.dex build/classes
 aapt package -f -M app/AndroidManifest.xml -S app/res -I "$ANDROID_JAR" \
     --min-sdk-version 23 --target-sdk-version 34 \
