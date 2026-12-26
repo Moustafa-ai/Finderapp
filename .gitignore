@@ -1,0 +1,6 @@
+build/
+*.apk
+*.idsig
+# never commit the signing key: the repository is public
+*.keystore
+*.jks
