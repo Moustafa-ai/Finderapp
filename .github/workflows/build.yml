@@ -1,0 +1,61 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Android build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
+
+      - name: Build
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          export KEYSTORE="$RUNNER_TEMP/finder.keystore"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KEYSTORE"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+          else
+            # compile check only: an APK with another key cannot update the installed app
+            echo "::warning::KEYSTORE_B64 secret is missing, nothing will be published"
+            export KEYSTORE_PASS=temporary
+            keytool -genkeypair -keystore "$KEYSTORE" -storepass "$KEYSTORE_PASS" \
+              -keypass "$KEYSTORE_PASS" -alias finder -keyalg RSA -keysize 2048 \
+              -validity 1 -dname CN=temporary
+          fi
+          ./build.sh
+
+      - name: Publish release
+        if: env.SIGNED == 'true' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$(tr -d '[:space:]' < VERSION)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG is already released. Raise VERSION to publish a new one."
+          else
+            gh release create "$TAG" finder.apk --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          fi
+
+      - name: Keep the APK with this run
+        if: env.SIGNED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: finder-apk
+          path: finder.apk

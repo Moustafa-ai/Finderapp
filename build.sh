@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Builds finder.apk with the Ubuntu/Debian Android tools (no Gradle needed):
 #   sudo apt install aapt apksigner zipalign dalvik-exchange android-sdk-platform-23 default-jdk
-# Usage: KEYSTORE=path KEYSTORE_PASS=pass ./build.sh 1.0 1
-#        (version name, version code; raise BOTH for every update)
+# Usage: KEYSTORE=path KEYSTORE_PASS=pass ./build.sh
+#        The version comes from the VERSION file (x.y.z); raise it for every update.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-NAME=${1:?version name, e.g. 1.1}
-CODE=${2:?version code, e.g. 2}
+NAME=$(tr -d '[:space:]' < VERSION)
+[[ $NAME =~ ^[0-9]+\.[0-9]{1,2}\.[0-9]{1,2}$ ]] || { echo "VERSION must look like 1.0.1" >&2; exit 1; }
+IFS=. read -r major minor patch <<< "$NAME"
+CODE=$((10#$major * 10000 + 10#$minor * 100 + 10#$patch))
 : "${KEYSTORE:?path to the signing key}" "${KEYSTORE_PASS:?signing key password}"
 export KEYSTORE_PASS
 ANDROID_JAR=${ANDROID_JAR:-/usr/lib/android-sdk/platforms/android-23/android.jar}
