@@ -37,6 +37,21 @@ final class Signal {
         return "تلج ❄";
     }
 
+    /** Approximate distance in meters from RSSI (rough BLE path-loss estimate). */
+    static String distanceLabel(double rssi) {
+        double meters = Math.pow(10.0, (-59.0 - rssi) / 22.0);
+        if (meters < 0.5) return "أقل من 0.5 م";
+        if (meters < 10.0) return String.format(java.util.Locale.US, "~%.1f م", meters);
+        return "~" + Math.round(meters) + " م";
+    }
+
+    /** Warmer / colder trend based on recent RSSI delta. */
+    static String trendLabel(double delta) {
+        if (delta >= 2.0) return "بتقرب ↑";
+        if (delta <= -2.0) return "بتبعد ↓";
+        return "ثابت •";
+    }
+
     /** True if release tag (like "v1.2") is newer than the installed version (like "1.1"). */
     static boolean isNewer(String tag, String current) {
         int[] a = parse(tag);

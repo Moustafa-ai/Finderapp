@@ -20,15 +20,15 @@ enum DeviceType {
 
     // order matters: "Galaxy Watch" and "Galaxy Buds" are not phones
     private static final Pattern WATCH_NAME =
-            words("watch|\\bband\\b|amazfit|mi band|smart band|fitbit|garmin|\\bgt ?[2-6]\\b");
+            words("watch|\\bband\\b|amazfit|mi band|smart band|fitbit|garmin|\\bgt ?[2-6]\\b|mibro|haylou");
     private static final Pattern AUDIO_NAME =
-            words("buds|airpods|headphone|headset|earphone|speaker|soundbar|\\bjbl\\b|\\bw[hf]-|\\btws\\b");
-    private static final Pattern TV_NAME = words("\\btv\\b|bravia|chromecast");
-    private static final Pattern INPUT_NAME = words("mouse|keyboard|\\bmx (master|keys|anywhere)");
+            words("buds|airpods|headphone|headset|earphone|speaker|soundbar|\\bjbl\\b|\\bw[hf]-|\\btws\\b|soundcore|anker|bose|jabra|beats|sony");
+    private static final Pattern TV_NAME = words("\\btv\\b|bravia|chromecast|fire ?tv|apple ?tv");
+    private static final Pattern INPUT_NAME = words("mouse|keyboard|\\bmx (master|keys|anywhere)|keychron");
     private static final Pattern COMPUTER_NAME =
-            words("laptop|desktop|macbook|imac|thinkpad|\\bpc\\b|surface");
+            words("laptop|desktop|macbook|imac|thinkpad|\\bpc\\b|surface|lenovo|dell|\\bhp\\b|asus");
     private static final Pattern PHONE_NAME =
-            words("phone|redmi|\\bpoco\\b|\\bpixel\\b|galaxy [sazm]\\d|\\boppo\\b|realme");
+            words("phone|redmi|\\bpoco\\b|\\bpixel\\b|galaxy [sazm]\\d|\\boppo\\b|realme|oneplus|vivo|honor");
 
     /**
      * @param name       advertised name, may be null
